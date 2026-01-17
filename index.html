@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem OPR Editor Pro (A4 Locked) - SMK BUKIT GARAM II</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/interactjs/dist/interact.min.js"></script>
+
+    <style>
+        @page { size: A4; margin: 0; }
+        :root { --royal-purple: #5A2D82; --line-grey: #444; --active-blue: #3498db; }
+
+        body { font-family: Arial, sans-serif; background-color: #555; margin: 0; padding: 20px; display: flex; justify-content: center; height: 100vh; overflow: hidden; }
+
+        /* --- LAYOUT UTAMA --- */
+        .main-wrapper {
+            display: flex;
+            gap: 20px;
+            width: 100%;
+            max-width: 1400px;
+            height: 95vh;
+        }
+
+        /* --- PANEL KAWALAN (KIRI) --- */
+        .controls-panel {
+            flex: 0 0 350px;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .form-group { margin-bottom: 8px; }
+        label { display: block; font-weight: bold; font-size: 10px; color: var(--royal-purple); margin-bottom: 3px; text-transform: uppercase; }
+        input, textarea { width: 100%; padding: 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; box-sizing: border-box; }
+        textarea { height: 40px; resize: vertical; }
+
+        .btn { width: 100%; padding: 10px; margin-top: 5px; cursor: pointer; border: none; border-radius: 4px; font-weight: bold; color: white; text-transform: uppercase; font-size: 11px; }
+        .btn-upload { background: #27ae60; }
+        .btn-dl { background: var(--royal-purple); margin-top: auto; } /* Push to bottom */
+        
+        /* TOOLBAR GAMBAR */
+        #img-toolbar { display: none; gap: 5px; margin-bottom: 10px; padding: 5px; background: #eee; border-radius: 4px; }
+        .toolbar-btn { padding: 4px; font-size: 10px; cursor: pointer; background: white; border: 1px solid #ccc; flex: 1; }
+
+        /* --- KANVAS A4 (KANAN) - STRICT MODE --- */
+        .preview-container {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            overflow: auto;
+            background: #333;
+            padding: 20px;
+            border-radius: 8px;
+        }
+
+        #pdf-content {
+            /* TETAPAN HALAMAN A4 EKSPLISIT */
+            width: 210mm;
+            height: 297mm;
+            padding: 10mm; /* Margin dikunci 10mm */
+            background: white;
+            box-sizing: border-box;
+            
+            /* FLEXBOX LAYOUT UNTUK PENGISIAN RUANG */
+            display: flex;
+            flex-direction: column;
+            
+            /* KAWALAN LIMPAHAN */
+            overflow: hidden; 
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        /* 1. Header */
+        .report-header { 
+            display: flex; justify-content: space-between; align-items: center; 
+            border-bottom: 2pt solid var(--royal-purple); 
+            height: 70pt; margin-bottom: 10pt; flex-shrink: 0; 
+        }
+        .logo-kpm { height: 65pt; } .logo-sekolah { height: 45pt; }
+        .header-text { text-align: center; flex: 1; }
+        .header-text h3 { margin: 0; font-size: 12pt; color: var(--royal-purple); font-weight: bold; }
+        .header-text p { margin: 2px 0 0; font-size: 9pt; font-weight: bold; }
+
+        /* 2. Jadual Maklumat */
+        .report-table { 
+            width: 100%; border-collapse: collapse; table-layout: fixed; 
+            flex-shrink: 0; /* Jangan kecutkan jadual */
+            margin-bottom: 5px;
+        }
+        .report-table td { 
+            border: 0.6pt solid var(--line-grey); padding: 3pt 6pt; 
+            font-size: 8.5pt; vertical-align: middle; line-height: 1.1; 
+        }
+        .bg-label { background-color: #f8f8f8; font-weight: bold; width: 22%; font-size: 7.5pt; color: #333; }
+
+        /* 3. ZON GAMBAR FLEKSIBEL (The Magic Part) */
+        #design-canvas {
+            flex-grow: 1; /* Ambil semua baki ruang */
+            position: relative;
+            background-image: radial-gradient(#ccc 1px, transparent 1px);
+            background-size: 15px 15px;
+            border: 1px dashed #ddd;
+            margin: 5px 0;
+            overflow: hidden; /* Pastikan gambar tak terkeluar */
+            min-height: 50px; /* Jaga supaya tak hilang terus */
+        }
+
+        /* Elemen Gambar */
+        .draggable-img {
+            position: absolute; display: inline-block; box-sizing: border-box;
+            touch-action: none; cursor: move; border: 1px solid transparent;
+        }
+        .draggable-img img { width: 100%; height: 100%; display: block; pointer-events: none; }
+        .draggable-img.selected { border: 2px dashed var(--active-blue); z-index: 100; }
+        .btn-del-img {
+            position: absolute; top: -8px; right: -8px; width: 16px; height: 16px;
+            background: red; color: white; border-radius: 50%; text-align: center;
+            line-height: 14px; font-size: 10px; cursor: pointer; display: none; z-index: 101;
+        }
+        .draggable-img.selected .btn-del-img { display: block; }
+
+        /* 4. Footer Tandatangan */
+        .sig-container { 
+            margin-top: auto; /* Pastikan sentiasa di bawah container jika flex fail */
+            display: flex; justify-content: space-between; 
+            padding-top: 5px;
+            flex-shrink: 0; /* Jangan kecutkan footer */
+        }
+        .sig-box { width: 42%; font-size: 9pt; }
+        .sig-name { border-top: 1pt solid black; margin-top: 30pt; padding-top: 2pt; display: block; font-weight: bold; text-transform: uppercase; }
+        .sig-detail { display: block; font-size: 8.5pt; color: #333; margin-top: 1px; }
+
+        /* --- MODAL CROP --- */
+        #cropModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 20000; }
+        .crop-container { width: 70%; height: 80%; margin: 5% auto; background: white; padding: 10px; display: flex; flex-direction: column; border-radius: 8px; }
+        .crop-area { flex-grow: 1; background: #333; overflow: hidden; position: relative; }
+        .crop-controls { display: flex; gap: 10px; padding-top: 10px; justify-content: flex-end; }
+        .btn-modal { padding: 10px 20px; cursor: pointer; background: #ddd; border: none; font-weight: bold; border-radius: 4px; }
+        .btn-save { background: var(--royal-purple); color: white; }
+
+        /* --- MODE CETAKAN (BERSIH) --- */
+        body.generating-pdf #design-canvas { background: none; border: none; }
+        body.generating-pdf .draggable-img { border: none !important; }
+        body.generating-pdf .btn-del-img { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="cropModal">
+    <div class="crop-container">
+        <h3 style="margin:0 0 10px 0; color:var(--royal-purple);">POTONG GAMBAR (FOCUS SUBJECT)</h3>
+        <div class="crop-area">
+            <img id="image-to-crop" style="max-width: 100%;">
+        </div>
+        <div class="crop-controls">
+            <button class="btn-modal" onclick="closeCrop()">BATAL</button>
+            <button class="btn-modal btn-save" onclick="saveCrop()">POTONG & MASUKKAN</button>
+        </div>
+    </div>
+</div>
+
+<div class="main-wrapper">
+    <div class="controls-panel">
+        <h3 style="margin-top:0; color:var(--royal-purple); border-bottom: 2px solid #eee; padding-bottom: 10px;">EDITOR OPR</h3>
+        
+        <div class="form-group"><label>Nama Program</label><input type="text" id="in_nama" oninput="sync()"></div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:5px;">
+            <div class="form-group"><label>Tarikh</label><input type="date" id="in_tarikh" oninput="sync()"></div>
+            <div class="form-group"><label>Masa</label><input type="text" id="in_masa" oninput="sync()"></div>
+        </div>
+        <div class="form-group"><label>Lokasi</label><input type="text" id="in_lokasi" oninput="sync()"></div>
+        <div class="form-group"><label>Anjuran</label><input type="text" id="in_anjuran" oninput="sync()"></div>
+        <div class="form-group"><label>Objektif</label><textarea id="in_objektif" oninput="sync()"></textarea></div>
+        <div class="form-group"><label>Aktiviti</label><textarea id="in_aktiviti" oninput="sync()"></textarea></div>
+        
+        <div class="form-group"><label>Kekuatan</label><textarea id="in_kekuatan" oninput="sync()"></textarea></div>
+        <div class="form-group"><label>Kelemahan</label><textarea id="in_kelemahan" oninput="sync()"></textarea></div>
+        
+        <hr style="width:100%; border:0; border-top:1px solid #eee; margin: 10px 0;">
+        
+        <div class="form-group">
+            <label>Penyedia</label>
+            <input type="text" id="in_penyedia" placeholder="Nama" oninput="sync()">
+            <input type="text" id="in_jaw_penyedia" placeholder="Jawatan" oninput="sync()" style="margin-top:2px">
+            <input type="date" id="in_t_penyedia" oninput="sync()" style="margin-top:2px">
+        </div>
+        <div class="form-group">
+            <label>Pengesah</label>
+            <input type="text" id="in_pengesah" placeholder="Nama" oninput="sync()">
+            <input type="text" id="in_jaw_pengesah" placeholder="Jawatan" oninput="sync()" style="margin-top:2px">
+            <input type="date" id="in_t_pengesah" oninput="sync()" style="margin-top:2px">
+        </div>
+        
+        <hr style="width:100%; border:0; border-top:1px solid #eee; margin: 10px 0;">
+        
+        <label>SUSUN ATUR GAMBAR</label>
+        <div id="img-toolbar">
+            <button class="toolbar-btn" onclick="moveLayer('up')">Depan</button>
+            <button class="toolbar-btn" onclick="moveLayer('down')">Belakang</button>
+            <button class="toolbar-btn" onclick="deleteSelected()" style="color:red">Hapus</button>
+        </div>
+
+        <input type="file" id="img-upload" accept="image/*" style="display:none" onchange="startCrop(this)">
+        <button class="btn btn-upload" onclick="document.getElementById('img-upload').click()">+ TAMBAH GAMBAR</button>
+
+        <button class="btn btn-dl" onclick="generatePDF()">MUAT TURUN PDF (A4)</button>
+    </div>
+
+    <div class="preview-container">
+        <div id="pdf-content">
+            <div class="report-header">
+                <img src="https://i.ibb.co/HZR8QkK/kpm-logo.png" class="logo-kpm">
+                <div class="header-text">
+                    <h3>LAPORAN ONE PAGE REPORT (OPR)</h3>
+                    <p>SMK BUKIT GARAM II, KINABATANGAN</p>
+                </div>
+                <img src="https://i.ibb.co/r2GJCDCz/sekolah-logo.png" class="logo-sekolah">
+            </div>
+
+            <table class="report-table" id="info-table">
+                <tr><td class="bg-label">NAMA PROGRAM</td><td id="p_nama" style="font-weight:bold;"></td></tr>
+                <tr><td class="bg-label">TARIKH</td><td id="p_tarikh"></td></tr>
+                <tr><td class="bg-label">MASA</td><td id="p_masa"></td></tr>
+                <tr><td class="bg-label">LOKASI</td><td id="p_lokasi"></td></tr>
+                <tr><td class="bg-label">ANJURAN</td><td id="p_anjuran"></td></tr>
+                <tr><td class="bg-label">OBJEKTIF</td><td id="p_objektif"></td></tr>
+                <tr><td class="bg-label">AKTIVITI</td><td id="p_aktiviti"></td></tr>
+                <tr><td class="bg-label">KEKUATAN</td><td id="p_kekuatan"></td></tr>
+                <tr><td class="bg-label">KELEMAHAN</td><td id="p_kelemahan"></td></tr>
+            </table>
+
+            <div id="design-canvas">
+                </div>
+
+            <div class="sig-container">
+                <div class="sig-box">
+                    Disediakan oleh:<br>
+                    <span class="sig-name" id="p_penyedia"></span>
+                    <span class="sig-detail" id="p_jaw_penyedia"></span>
+                    <span class="sig-detail" id="p_t_penyedia"></span>
+                </div>
+                <div class="sig-box">
+                    Disahkan oleh:<br>
+                    <span class="sig-name" id="p_pengesah"></span>
+                    <span class="sig-detail" id="p_jaw_pengesah"></span>
+                    <span class="sig-detail" id="p_t_pengesah"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- SYNC DATA ---
+    function fDate(v) { if(!v) return ""; const d = v.split('-'); return `${d[2]}/${d[1]}/${d[0]}`; }
+    
+    function sync() {
+        document.getElementById('p_nama').innerText = document.getElementById('in_nama').value.toUpperCase();
+        document.getElementById('p_tarikh').innerText = fDate(document.getElementById('in_tarikh').value);
+        document.getElementById('p_masa').innerText = document.getElementById('in_masa').value;
+        document.getElementById('p_lokasi').innerText = document.getElementById('in_lokasi').value;
+        document.getElementById('p_anjuran').innerText = document.getElementById('in_anjuran').value;
+        document.getElementById('p_objektif').innerText = document.getElementById('in_objektif').value;
+        document.getElementById('p_aktiviti').innerText = document.getElementById('in_aktiviti').value;
+        document.getElementById('p_kekuatan').innerText = document.getElementById('in_kekuatan').value;
+        document.getElementById('p_kelemahan').innerText = document.getElementById('in_kelemahan').value;
+        
+        document.getElementById('p_penyedia').innerText = (document.getElementById('in_penyedia').value || "..................").toUpperCase();
+        document.getElementById('p_jaw_penyedia').innerText = document.getElementById('in_jaw_penyedia').value;
+        const tPenyedia = document.getElementById('in_t_penyedia').value;
+        document.getElementById('p_t_penyedia').innerText = tPenyedia ? "Tarikh: " + fDate(tPenyedia) : "";
+
+        document.getElementById('p_pengesah').innerText = (document.getElementById('in_pengesah').value || "..................").toUpperCase();
+        document.getElementById('p_jaw_pengesah').innerText = document.getElementById('in_jaw_pengesah').value;
+        const tPengesah = document.getElementById('in_t_pengesah').value;
+        document.getElementById('p_t_pengesah').innerText = tPengesah ? "Tarikh: " + fDate(tPengesah) : "";
+    }
+
+    // --- CROPPER ---
+    let cropper;
+    const imageToCrop = document.getElementById('image-to-crop');
+    
+    function startCrop(input) {
+        if (input.files && input.files[0]) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                imageToCrop.src = e.target.result;
+                document.getElementById('cropModal').style.display = 'block';
+                if(cropper) cropper.destroy();
+                cropper = new Cropper(imageToCrop, { viewMode: 1, autoCropArea: 0.8 });
+            }
+            reader.readAsDataURL(input.files[0]);
+        }
+        input.value = '';
+    }
+
+    function closeCrop() {
+        document.getElementById('cropModal').style.display = 'none';
+        if(cropper) cropper.destroy();
+    }
+
+    function saveCrop() {
+        const canvas = cropper.getCroppedCanvas();
+        addImgToCanvas(canvas.toDataURL("image/jpeg"));
+        closeCrop();
+    }
+
+    // --- CANVAS INTERACTION ---
+    let zIndexCounter = 1;
+    let selectedElement = null;
+
+    function addImgToCanvas(src) {
+        const div = document.createElement('div');
+        div.className = 'draggable-img';
+        // Saiz lalai yang sesuai
+        div.style.width = '150px'; 
+        div.style.height = '100px';
+        div.style.left = '10px';
+        div.style.top = '10px';
+        div.style.zIndex = zIndexCounter++;
+        div.setAttribute('data-x', 0);
+        div.setAttribute('data-y', 0);
+
+        div.innerHTML = `<img src="${src}"><div class="btn-del-img" onclick="removeImg(this)">x</div>`;
+        
+        div.addEventListener('mousedown', function(e) { selectImage(div); });
+        document.getElementById('design-canvas').appendChild(div);
+        selectImage(div); 
+    }
+
+    function selectImage(el) {
+        document.querySelectorAll('.draggable-img').forEach(img => img.classList.remove('selected'));
+        el.classList.add('selected');
+        selectedElement = el;
+        document.getElementById('img-toolbar').style.display = 'flex';
+    }
+
+    function removeImg(btn) {
+        btn.parentElement.remove();
+        selectedElement = null;
+        document.getElementById('img-toolbar').style.display = 'none';
+    }
+
+    function deleteSelected() {
+        if(selectedElement) {
+            selectedElement.remove();
+            selectedElement = null;
+            document.getElementById('img-toolbar').style.display = 'none';
+        }
+    }
+
+    function moveLayer(dir) {
+        if(!selectedElement) return;
+        let z = parseInt(selectedElement.style.zIndex || 1);
+        if(dir === 'up') selectedElement.style.zIndex = z + 1;
+        if(dir === 'down' && z > 0) selectedElement.style.zIndex = z - 1;
+    }
+
+    interact('.draggable-img')
+    .draggable({
+        listeners: {
+            move (event) {
+                var target = event.target;
+                var x = (parseFloat(target.getAttribute('data-x')) || 0) + event.dx;
+                var y = (parseFloat(target.getAttribute('data-y')) || 0) + event.dy;
+                target.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+                target.setAttribute('data-x', x);
+                target.setAttribute('data-y', y);
+                selectImage(target);
+            }
+        },
+        modifiers: [
+            interact.modifiers.restrictRect({ restriction: 'parent', endOnly: true })
+        ]
+    })
+    .resizable({
+        edges: { left: true, right: true, bottom: true, top: true },
+        listeners: {
+            move: function (event) {
+                var target = event.target;
+                var x = (parseFloat(target.getAttribute('data-x')) || 0);
+                var y = (parseFloat(target.getAttribute('data-y')) || 0);
+                target.style.width = event.rect.width + 'px';
+                target.style.height = event.rect.height + 'px';
+                x += event.deltaRect.left;
+                y += event.deltaRect.top;
+                target.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+                target.setAttribute('data-x', x);
+                target.setAttribute('data-y', y);
+            }
+        },
+        modifiers: [
+            interact.modifiers.restrictEdges({ outer: 'parent' }),
+            interact.modifiers.aspectRatio({ ratio: 'preserve' })
+        ]
+    });
+
+    // --- JANA PDF ---
+    function generatePDF() {
+        document.querySelectorAll('.draggable-img').forEach(img => img.classList.remove('selected'));
+        document.getElementById('img-toolbar').style.display = 'none';
+        document.body.classList.add('generating-pdf');
+
+        const element = document.getElementById('pdf-content');
+        const opt = {
+            margin: 0,
+            filename: 'Laporan_OPR_Rasmi.pdf',
+            image: { type: 'jpeg', quality: 1.0 }, // Kualiti maksima
+            html2canvas: { scale: 3, useCORS: true }, // Skala tinggi untuk cetakan tajam
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+        
+        html2pdf().set(opt).from(element).save().then(() => {
+             document.body.classList.remove('generating-pdf');
+        });
+    }
+
+    sync(); 
+</script>
+</body>
+</html>
