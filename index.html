@@ -133,7 +133,7 @@
             position: absolute; display: inline-block; box-sizing: border-box;
             touch-action: none; cursor: move; border: 1px solid transparent;
         }
-        .draggable-img img { width: 100%; height: 100%; display: block; pointer-events: none; }
+        .draggable-img img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
         .draggable-img.selected { border: 2px dashed var(--active-blue); z-index: 100; }
         .btn-del-img {
             position: absolute; top: -8px; right: -8px; width: 16px; height: 16px;
@@ -230,7 +230,8 @@
         </div>
         <div class="crop-controls">
             <button class="btn-modal" onclick="closeCrop()">BATAL</button>
-            <button class="btn-modal btn-save" onclick="saveCrop()">POTONG & MASUKKAN</button>
+            <button class="btn-modal" id="cropOriginalButton" onclick="saveOriginal()">GUNA GAMBAR ASAL</button>
+            <button class="btn-modal btn-save" id="cropSaveButton" onclick="saveCrop()">POTONG & MASUKKAN</button>
         </div>
     </div>
 </div>
@@ -287,12 +288,14 @@
         
         <label>SUSUN ATUR GAMBAR</label>
         <div id="img-toolbar">
+            <button class="toolbar-btn" onclick="editSelectedCrop()">Crop Gambar</button>
+            <button class="toolbar-btn" onclick="resetSelectedCrop()">Reset Crop</button>
             <button class="toolbar-btn" onclick="moveLayer('up')">Depan</button>
             <button class="toolbar-btn" onclick="moveLayer('down')">Belakang</button>
             <button class="toolbar-btn" onclick="deleteSelected()" style="color:red">Hapus</button>
         </div>
 
-        <input type="file" id="img-upload" accept="image/*" style="display:none" onchange="startCrop(this)">
+        <input type="file" id="img-upload" accept="image/*" multiple style="display:none" onchange="startCrop(this)">
         <button class="btn btn-upload" onclick="document.getElementById('img-upload').click()">+ TAMBAH GAMBAR</button>
 
         <button class="btn btn-dl" onclick="openOutputPreview('pdf')">Download PDF</button>
@@ -373,31 +376,51 @@
     }
 
     // --- CROPPER ---
-    let cropper;
+    let cropper, originalSrc = null, cropBusy = false, cropTarget = null;
+    const cropQueue = [];
     const imageToCrop = document.getElementById('image-to-crop');
-    
     function startCrop(input) {
-        if (input.files && input.files[0]) {
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                imageToCrop.src = e.target.result;
-                document.getElementById('cropModal').style.display = 'block';
-                if(cropper) cropper.destroy();
-                cropper = new Cropper(imageToCrop, { viewMode: 1, autoCropArea: 0.8 });
-            }
-            reader.readAsDataURL(input.files[0]);
-        }
+        cropQueue.push(...Array.from(input.files || []));
         input.value = '';
+        nextCrop();
     }
-
+    function nextCrop() {
+        if (cropBusy || !cropQueue.length) return;
+        cropBusy = true;
+        const reader = new FileReader();
+        reader.onerror = () => { cropBusy = false; alert('Gambar gagal dibaca.'); nextCrop(); };
+        reader.onload = e => {
+            originalSrc = e.target.result;
+            imageToCrop.src = originalSrc;
+            document.getElementById('cropModal').style.display = 'block';
+            cropper = new Cropper(imageToCrop, { viewMode: 1, aspectRatio: NaN, autoCropArea: 1, rotatable: false, scalable: false });
+        };
+        reader.readAsDataURL(cropQueue.shift());
+    }
     function closeCrop() {
+        if (cropper) { cropper.destroy(); cropper = null; }
         document.getElementById('cropModal').style.display = 'none';
-        if(cropper) cropper.destroy();
+        originalSrc = null;
+        cropTarget = null;
+        document.getElementById('cropSaveButton').textContent = 'POTONG & MASUKKAN';
+        document.getElementById('cropOriginalButton').textContent = 'GUNA GAMBAR ASAL';
+        cropBusy = false;
+        nextCrop();
     }
-
+    function saveOriginal() {
+        if (!originalSrc) return;
+        if (cropTarget) replaceCanvasImage(cropTarget, originalSrc, null);
+        else addImgToCanvas(originalSrc, originalSrc, null);
+        closeCrop();
+    }
     function saveCrop() {
-        const canvas = cropper.getCroppedCanvas();
-        addImgToCanvas(canvas.toDataURL("image/jpeg"));
+        if (!cropper) return;
+        const canvas = cropper.getCroppedCanvas({ imageSmoothingEnabled: true, imageSmoothingQuality: 'high' });
+        if (!canvas || !canvas.width || !canvas.height) return;
+        const data = cropper.getData(true);
+        const src = canvas.toDataURL('image/png');
+        if (cropTarget) replaceCanvasImage(cropTarget, src, data);
+        else addImgToCanvas(src, originalSrc, data);
         closeCrop();
     }
 
@@ -405,23 +428,77 @@
     let zIndexCounter = 1;
     let selectedElement = null;
 
-    function addImgToCanvas(src) {
-        const div = document.createElement('div');
-        div.className = 'draggable-img';
-        // Saiz lalai yang sesuai
-        div.style.width = '150px'; 
-        div.style.height = '100px';
-        div.style.left = '10px';
-        div.style.top = '10px';
-        div.style.zIndex = zIndexCounter++;
-        div.setAttribute('data-x', 0);
-        div.setAttribute('data-y', 0);
-
-        div.innerHTML = `<img src="${src}"><div class="btn-del-img" onclick="removeImg(this)">x</div>`;
-        
-        div.addEventListener('mousedown', function(e) { selectImage(div); });
-        document.getElementById('design-canvas').appendChild(div);
-        selectImage(div); 
+    function editSelectedCrop() {
+        if (!selectedElement || cropBusy) return;
+        cropTarget = selectedElement;
+        cropBusy = true;
+        originalSrc = cropTarget.originalImageSrc || cropTarget.querySelector('img').src;
+        const previous = cropTarget.cropData;
+        document.getElementById('cropSaveButton').textContent = 'SIMPAN CROP';
+        document.getElementById('cropOriginalButton').textContent = 'RESET CROP';
+        imageToCrop.src = originalSrc;
+        document.getElementById('cropModal').style.display = 'block';
+        cropper = new Cropper(imageToCrop, {
+            viewMode: 1, aspectRatio: NaN, autoCropArea: 1, rotatable: false, scalable: false,
+            ready() { if (previous && cropper) cropper.setData(previous); }
+        });
+    }
+    function resetSelectedCrop() {
+        if (!selectedElement || cropBusy) return;
+        const target = selectedElement;
+        replaceCanvasImage(target, target.originalImageSrc || target.querySelector('img').src, null);
+    }
+    function replaceCanvasImage(target, src, data) {
+        const loaded = new Image();
+        loaded.onload = () => {
+            if (!target.isConnected) return;
+            const area = document.getElementById('design-canvas');
+            const ratio = loaded.naturalWidth / loaded.naturalHeight;
+            const x = target.offsetLeft + (parseFloat(target.dataset.x) || 0);
+            const y = target.offsetTop + (parseFloat(target.dataset.y) || 0);
+            const width = Math.min(target.offsetWidth, area.clientWidth, area.clientHeight * ratio);
+            const height = width / ratio;
+            target.style.width = width + 'px';
+            target.style.height = height + 'px';
+            target.style.left = Math.max(0, Math.min(x, area.clientWidth - width)) + 'px';
+            target.style.top = Math.max(0, Math.min(y, area.clientHeight - height)) + 'px';
+            target.style.transform = 'none';
+            target.dataset.x = '0'; target.dataset.y = '0';
+            target.querySelector('img').src = src;
+            target.cropData = data;
+        };
+        loaded.onerror = () => alert('Gambar gagal dibuka.');
+        loaded.src = src;
+    }
+    function addImgToCanvas(src, original = src, data = null) {
+        const img = new Image();
+        img.onload = () => {
+            const area = document.getElementById('design-canvas');
+            const div = document.createElement('div');
+            div.className = 'draggable-img';
+            div.originalImageSrc = original;
+            div.cropData = data;
+            const ratio = img.naturalWidth / img.naturalHeight;
+            const width = Math.min(150, Math.max(1, area.clientWidth - 20), Math.max(1, area.clientHeight - 20) * ratio);
+            const height = width / ratio;
+            div.style.width = width + 'px';
+            div.style.height = height + 'px';
+            const n = area.querySelectorAll('.draggable-img').length;
+            div.style.left = Math.min(10 + (n % 8) * 12, Math.max(0, area.clientWidth - width)) + 'px';
+            div.style.top = Math.min(10 + (n % 8) * 12, Math.max(0, area.clientHeight - height)) + 'px';
+            div.style.zIndex = zIndexCounter++;
+            div.dataset.x = '0'; div.dataset.y = '0';
+            div.appendChild(img);
+            const del = document.createElement('div');
+            del.className = 'btn-del-img'; del.textContent = 'x';
+            del.onclick = () => removeImg(del);
+            div.appendChild(del);
+            div.addEventListener('pointerdown', () => selectImage(div));
+            area.appendChild(div);
+            selectImage(div);
+        };
+        img.onerror = () => alert('Format gambar tidak dapat dibuka oleh pelayar.');
+        img.src = src;
     }
 
     function selectImage(el) {
@@ -486,8 +563,7 @@
             }
         },
         modifiers: [
-            interact.modifiers.restrictEdges({ outer: 'parent' }),
-            interact.modifiers.aspectRatio({ ratio: 'preserve' })
+            interact.modifiers.aspectRatio({ ratio: 'preserve', modifiers: [interact.modifiers.restrictEdges({ outer: 'parent' })] })
         ]
     });
 
